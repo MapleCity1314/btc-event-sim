@@ -33,4 +33,7 @@ const rd = { key: '300-0', dur: 300, start: 0, base: 100, twapN: 30 }, bk = p =>
     if (a.s.cash < 50) { a.s.cash += 1000; a.s.init += 1000; }
     const S = a.s, pos = Object.values(S.positions); A(S.cash >= -1e-6); for (const p of pos) { A(p.shares >= -1e-6 && p.locked >= -1e-6 && p.locked <= p.shares + 1e-3, JSON.stringify(p)); }
     if (i % 500 === 0 && S.history.length < 4900) { const open = pos.reduce((x, p) => x + p.spent - p.got, 0), res = S.orders.reduce((x, o) => x + o.reserve, 0); near(S.cash + open + res, S.init + S.history.reduce((x, h) => x + h.pnl, 0), .5); } } }
+// 模拟提现
+{ const a = mk(); a.submit(rd, bk(.5), { side: 'up', act: 'buy', type: 'market', amount: 50 }, 1, 100); a.settle(rd.key, 100, 101, 301); const c = a.s.cash, p = a.stats().all.pnl;
+  A(!a.withdraw(c + 1, 302).ok); A(!a.withdraw(NaN, 302).ok); A(!a.withdraw(-5, 302).ok); A(a.withdraw(20, 302).ok); near(a.s.cash, c - 20); near(a.withdrawn, 20); near(a.stats().all.pnl, p); A(a.withdraw(a.s.cash, 303).ok); A(a.s.cash < .01 && a.s.cash >= 0); }
 console.log('全部通过');

@@ -404,6 +404,16 @@
       dl(URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.join(',')).join('\n')], { type: 'text/csv' })), '盈亏记录.csv');
     };
   }
+  function dlgOut() {
+    const s = acc.s, gain = () => E.r2down(Math.max(0, Math.min(s.cash, s.history.reduce((a, h) => a + h.pnl, 0) - acc.withdrawn)));
+    const d = dialog('模拟提现', `<p class="p"><b>这是虚拟资金，不会有真钱到账。</b>提现只是把盈利从模拟账户转出并记账，用来练习落袋为安，不影响胜率和盈亏统计。</p>
+    <dl><dt>可用余额</dt><dd>${f2(s.cash)} USDT</dd><dt>未提盈利</dt><dd>${f2(gain())} USDT</dd><dt>累计已提</dt><dd>${f2(acc.withdrawn)} USDT</dd></dl>
+    <label class="fld"><span>金额</span><input id="oAmt" inputmode="decimal" autocomplete="off"><em>USDT</em></label><div class="quick"><button data-o="gain">全部盈利</button><button data-o="half">一半盈利</button><button data-o="all">全部余额</button></div><button class="go" id="oGo">确认模拟提现</button><div class="hint" id="oHint"></div>
+    ${(s.withdrawals || []).length ? '<h4>提现记录</h4>' + s.withdrawals.slice(0, 50).map(w => `<div class="st"><span>${dt(w.t)}</span><span>${f2(w.amount)} USDT</span></div>`).join('') : ''}`);
+    const i = d.querySelector('#oAmt'); i.value = gain() || '';
+    d.querySelectorAll('[data-o]').forEach(b => b.onclick = () => { i.value = b.dataset.o === 'all' ? E.r2down(s.cash) : E.r2down(gain() * (b.dataset.o === 'half' ? .5 : 1)); });
+    d.querySelector('#oGo').onclick = () => { const r = acc.withdraw(parseFloat(i.value), feed.now()); if (!r.ok) { d.querySelector('#oHint').textContent = r.msg; return; } saveAcc(); S.dirty = true; frame(); toast(`已模拟提现 ${f2(r.amount)} USDT（虚拟资金）`, 'win'); dlgOut(); };
+  }
   const dl = (href, n) => { const a = document.createElement('a'); a.href = href; a.download = n; a.click(); };
 
   /* ---------- 主循环 ---------- */
@@ -450,7 +460,7 @@
   $('btnFold').onclick = () => { C.fold = !C.fold; saveSet(); marks(); S.dirty = true; frame(); };
   for (const box of ['dockBody', 'ptags']) on(box, '[data-close]', b => { const p = acc.s.positions[b.dataset.close]; if (!p) return; const rd = round(p.dur); if (rd.key !== p.key) return toast('本轮已结束，等待结算'); submit({ side: p.side, act: 'sell', type: 'market', shares: E.r2down(p.shares - p.locked) }, rd, true); });
   on('dockBody', '[data-cancel]', b => { acc.cancel(+b.dataset.cancel); S.dirty = true; frame(); });
-  $('btnCandle').onclick = dlgCandle; $('btnInd').onclick = dlgInd; $('btnSet').onclick = () => feed && dlgSet();
+  $('btnCandle').onclick = dlgCandle; $('btnInd').onclick = dlgInd; $('btnOut').onclick = () => feed && acc && dlgOut(); $('btnSet').onclick = () => feed && dlgSet();
   $('dlg').onclick = e => { if (e.target === $('dlg') || e.target.closest('[data-x]')) $('dlg').close(); }; $('dlg').onclose = () => { $('dlg').onchange = null; };
   $('btnTheme').onclick = () => { C.theme = C.theme === 'dark' ? 'light' : 'dark'; saveSet(); theme(); legend(); };
   $('btnShot').onclick = () => dl(chart.chart.takeScreenshot().toDataURL(), 'BTCUSDT.png');

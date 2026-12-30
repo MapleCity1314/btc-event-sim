@@ -216,6 +216,16 @@
       }
       return { result, closed: out };
     }
+    // 模拟提现：只从虚拟余额里转出并记账，不影响盈亏统计
+    get withdrawn() { return r4((this.s.withdrawals || []).reduce((a, w) => a + w.amount, 0)); }
+    withdraw(amount, now) {
+      amount = r2down(amount);
+      if (!(amount > 0)) return { ok: false, msg: '请输入金额' };
+      if (amount > this.s.cash + 1e-6) return { ok: false, msg: '超过可用余额' };
+      this.s.cash = r4(this.s.cash - amount);
+      (this.s.withdrawals = this.s.withdrawals || []).unshift({ t: now, amount });
+      return { ok: true, amount };
+    }
     stats() {
       const h = this.s.history.slice().reverse();
       const agg = list => {
