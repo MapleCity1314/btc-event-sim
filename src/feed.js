@@ -52,11 +52,13 @@
       ws.onclose = () => {
         if (this.ws !== ws) return;
         this.cb.status(false);
-        setTimeout(() => this._ws(), Math.min(15000, 1000 * 2 ** this.retry++));
+        setTimeout(() => this.ws === ws && this._ws(), Math.min(15000, 1000 * 2 ** this.retry++));
       };
     }
     // 连接看似还在但收不到数据时，强制重连
     kick() { const w = this.ws; if (!w || w.readyState !== 1) return; this.ws = null; w.close(); this.cb.status(false); this._ws(); }
+    // 手机切回前台时旧连接常已失效，不等退避，立刻重连
+    wake() { const w = this.ws; this.ws = null; this.retry = 0; if (w) w.close(); this.cb.status(false); this._ws(); }
     _sub(a, b) {
       const send = (method, iv) => iv && iv !== '1m' && this.ws.send(JSON.stringify({ method, params: ['btcusdt@kline_' + iv], id: this.id++ }));
       send('UNSUBSCRIBE', a); send('SUBSCRIBE', b);
@@ -119,6 +121,7 @@
     }
     setInterval(iv) { this.iv = iv; }
     kick() {}
+    wake() {}
   }
   root.Feed = { IV, LiveFeed, DemoFeed };
 })(this);

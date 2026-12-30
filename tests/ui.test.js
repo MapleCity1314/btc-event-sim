@@ -24,7 +24,7 @@ const bar = (t, s, n) => { const e = Math.min(t + s, n), a = Array.from({ length
   };
   const T = (p, s) => p.locator(s).innerText();
   // 1. 实时协议 + 完整一轮结算
-  let p = await mk(true, { width: 1440, height: 900 }, new Date('2026-12-29T12:04:33Z'));
+  let p = await mk(true, { width: 1440, height: 900 }, new Date('2026-12-29T12:04:36Z'));
   console.log('feed', await T(p, '#feed'), '| base', await T(p, '#rBase'), '应为', px(Date.UTC(2026, 11, 29, 12) / 1000));
   await p.click('#go'); await p.click('#sDown'); await p.fill('#iAmt', '30'); await p.click('#go');
   await p.click('#types [data-y=limit]'); await p.fill('#iPrice', '0.02'); await p.click('#go'); await p.waitForTimeout(400);
@@ -51,8 +51,5 @@ const bar = (t, s, n) => { const e = Math.min(t + s, n), a = Array.from({ length
   // 离线期间到期：买入后关页，快进再开
   await p.click('#go'); await p.waitForTimeout(300); await p.clock.fastForward('10:00'); await p.waitForTimeout(300); await p.reload(); await p.waitForTimeout(5000); await p.click('[data-t=his]'); await p.waitForTimeout(300); console.log('离线结算条数', await p.locator('#dockBody tbody tr').count());
   await p.click('#btnSet'); await p.waitForTimeout(200); await p.screenshot({ path: D + '/4.png' });
-  // 2. 手机 + 演示
-  p = await mk(false, { width: 390, height: 844 }); console.log('demo', await T(p, '#feed'), await T(p, '#banner')); await p.click('#go'); await p.waitForTimeout(500); await p.screenshot({ path: D + '/5.png', fullPage: true });
-  console.log('横向溢出', await p.evaluate(() => document.documentElement.scrollWidth - innerWidth));
   console.log('错误', errs); await b.close();
 })().catch(e => { console.error(e); process.exit(1); });

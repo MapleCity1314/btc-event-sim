@@ -2,7 +2,14 @@
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#ffffff" id="tc">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BTC模拟盘">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
 <title>BTC 事件合约模拟盘</title>
 <style>/*CSS*/</style>
 </head>
@@ -12,6 +19,7 @@
   <div class="ivs" id="ivs"></div><span class="sep"></span>
   <button class="tb" id="btnCandle" title="K 线间隔"><svg viewBox="0 0 28 28"><path d="M9.5 5v4M9.5 19v4M6.5 9h6v10h-6zM19.5 4v5M19.5 17v5" /><path d="M16.5 9h6v8h-6z" fill="currentColor"/></svg><span>K线</span></button>
   <button class="tb" id="btnInd" title="指标"><svg viewBox="0 0 28 28"><path d="M4 20l6-8 5 4 8-10M20 6h3v3"/></svg><span>指标</span></button>
+  <button class="tb m" id="btnDraw" title="画线" aria-label="画线"><svg viewBox="0 0 28 28"><path d="M6 22l1.500-5L18.500 6l3.500 3.500-11 11zM16 8.500l3.500 3.500"/></svg></button>
   <span class="grow"></span>
   <button class="feed" id="feed" title="行情状态"><i></i><span>连接中</span></button>
   <div class="acct"><small>总资产</small><b id="equity">—</b></div>
@@ -26,14 +34,16 @@
   <nav class="tools" id="tools"></nav>
   <section class="center">
     <div class="chartbox">
-      <div id="chart"><div class="legend" id="legend"></div><div class="barclock" id="barclock"></div><div id="ptags"></div></div>
+      <div id="chart"><div class="legend" id="legend"></div><div class="barclock" id="barclock"></div><div id="ptags"></div><button class="lgbtn" id="btnLg" aria-label="展开或收起指标数值">⌄</button></div>
       <div class="foot"><span id="clock"></span><span class="grow"></span><button id="btnNow">回到最新</button><button data-sc="2">%</button><button data-sc="1">对数</button><button id="btnAuto">自动</button></div>
     </div>
     <div class="dock" id="dock">
+      <div class="macct m"><div><small>总资产</small><b id="mEq">—</b></div><div><small>可用</small><b id="mCash">—</b></div><button class="mini" id="mOut">模拟提现</button></div>
       <div class="tabs" id="dockTabs"><button data-t="pos">持仓</button><button data-t="ord">挂单</button><button data-t="fil">成交</button><button data-t="his">盈亏记录</button><button data-t="sta">统计</button><span class="grow"></span><button id="btnFold" title="收起/展开">⌄</button></div>
       <div class="dockbody" id="dockBody"></div>
     </div>
   </section>
+  <div class="scrim m" id="scrim"></div>
   <aside class="side">
     <div class="seg" id="durs"></div>
     <div class="round">
@@ -44,6 +54,7 @@
       <div class="past" id="past"></div>
     </div>
     <div class="ticket">
+      <div class="shead m"><b id="shT"></b><span id="shD"></span><button id="shX" aria-label="关闭">×</button></div>
       <div class="row2"><div class="lines" id="acts"><button data-a="buy">买入</button><button data-a="sell">卖出</button></div><div class="lines" id="types"><button data-y="market">市价</button><button data-y="limit">限价</button></div></div>
       <div class="ud"><button class="up" id="sUp"><span>涨</span><b>—</b></button><button class="down" id="sDown"><span>跌</span><b>—</b></button></div>
       <label class="fld" id="fPrice"><span>价格</span><button type="button" data-step="-1">−</button><input id="iPrice" inputmode="decimal" autocomplete="off"><button type="button" data-step="1">+</button></label>
@@ -56,6 +67,8 @@
     <div class="book"><div class="bh"><b id="bTitle">订单簿</b><small>模型模拟</small></div><div class="bcols"><span>价格</span><span>份数</span><span>累计 USDT</span></div><div id="asks"></div><div class="mid" id="mid"></div><div id="bids"></div></div>
   </aside>
 </main>
+<div class="mbar m" id="mbar"><div class="mrow"><div class="seg" id="mDurs"></div><span id="mDiff"></span><b id="mCd">--:--</b></div><div class="ud"><button class="up" id="mUp"><span>涨</span><b>—</b></button><button class="down" id="mDown"><span>跌</span><b>—</b></button></div></div>
+<nav class="mnav m" id="mnav"><button data-v="chart"><svg viewBox="0 0 28 28"><path d="M9 5v4M9 19v4M6 9h6v10H6zM19 4v5M19 17v5M16 9h6v8h-6z"/></svg>图表</button><button data-v="trade"><svg viewBox="0 0 28 28"><path d="M9 22V6l-4 4M19 6v16l4-4"/></svg>交易</button><button data-v="pos"><svg viewBox="0 0 28 28"><path d="M5 9h18v13H5zM10 9V6h8v3M5 14h18"/></svg><span id="mPos">持仓</span></button><button data-v="sta"><svg viewBox="0 0 28 28"><path d="M6 22v-7M12 22V9M18 22v-10M24 22V5"/></svg>统计</button></nav>
 <dialog id="dlg"></dialog>
 <div id="toasts"></div>
 <script>/*LIB*/</script>

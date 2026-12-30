@@ -11,18 +11,24 @@
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { if (!save.warned) { save.warned = 1; toast('浏览器不允许保存数据，关闭页面后记录会丢失', 'lose'); } } };
 
   /* ---------- 设置与状态 ---------- */
-  const DEF = { theme: 'light', gap: 0.3, iv: '1m', dur: 300, fee: 0.008, minOrder: 1.5, twap: { 300: 30, 900: 60, 3600: 60 }, init: 10000, magnet: false, fold: false, inds: { vol: { on: true }, ma1: { on: false, p: 20 }, ma2: { on: false, p: 60 }, ema1: { on: false, p: 9 }, ema2: { on: false, p: 21 }, boll: { on: false, p: 20 }, rsi: { on: false, p: 14 }, macd: { on: false }, vwap: { on: true }, cvd: { on: true } }, flow: { gex: true, mode: 'both', exp: '0dte', depth: true, vp: true, pd: true, sess: true, big: true, bigMin: 10 } };
+  const DEF = { theme: 'light', gap: 0.3, iv: '1m', dur: 300, fee: 0.008, minOrder: 1.5, twap: { 300: 30, 900: 60, 3600: 60 }, init: 10000, magnet: false, fold: false, inds: { vol: { on: true }, ma1: { on: false, p: 20 }, ma2: { on: false, p: 60 }, ema1: { on: false, p: 9 }, ema2: { on: false, p: 21 }, boll: { on: false, p: 20 }, rsi: { on: false, p: 14 }, macd: { on: false }, vwap: { on: true }, cvd: { on: false } }, flow: { gex: true, full: false, mode: 'both', exp: '0dte', depth: false, vp: false, pd: false, sess: false, big: false, bigMin: 10 }, lg: false };
+  // 盘面档位：[技术指标, 订单流]
+  const PRE = { pure: ['纯净', '只看 K 线', ['vol'], []], lite: ['简洁', 'GEX + VWAP', ['vol', 'vwap'], ['gex']], full: ['全部', '所有订单流', ['vol', 'vwap', 'cvd'], ['gex', 'full', 'depth', 'vp', 'pd', 'sess', 'big']] };
+  const applyPre = k => { for (const i in C.inds) C.inds[i].on = PRE[k][2].includes(i); for (const f of ['gex', 'full', 'depth', 'vp', 'pd', 'sess', 'big']) C.flow[f] = PRE[k][3].includes(f); };
+  const curPre = () => Object.keys(PRE).find(k => Object.keys(C.inds).every(i => !!C.inds[i].on === PRE[k][2].includes(i)) && ['gex', 'full', 'depth', 'vp', 'pd', 'sess', 'big'].every(f => !!C.flow[f] === PRE[k][3].includes(f)));
   const st = load('es:set', {}), C = { ...DEF, ...st, twap: { ...DEF.twap, ...st.twap }, inds: { ...DEF.inds, ...st.inds }, flow: { ...DEF.flow, ...st.flow } };
+  if (st.v !== 2) { C.v = 2; if (st.flow) applyPre('lite'); } // 旧版默认全开，升级时换成简洁盘面
   const saveSet = () => save('es:set', C);
   const cfg = { get fee() { return C.fee; }, get minOrder() { return C.minOrder; } };
   let feed, acc, akey, chart;
+  const MQ = matchMedia('(max-width:820px),(max-height:500px) and (pointer:coarse)'), B = document.body;
   const S = { price: null, lastTick: 0, online: false, day: null, s1: new Map(), m1: new Map(), bars: [], ui: { act: 'buy', type: 'market', side: 'up', tab: 'pos' }, past: {}, settling: {}, loadId: 0, more: false, end: false, dirty: false };
   const saveAcc = () => save(akey, acc.s);
 
   function toast(msg, k = '') {
     const d = document.createElement('div'); d.className = 'toast ' + k; d.setAttribute('role', 'status'); d.textContent = msg; $('toasts').append(d);
-    while ($('toasts').children.length > 4) $('toasts').firstChild.remove();
-    setTimeout(() => d.remove(), 5000);
+    while ($('toasts').children.length > (MQ.matches ? 1 : 4)) $('toasts').firstChild.remove();
+    setTimeout(() => d.remove(), MQ.matches ? 2600 : 5000);
   }
 
   /* ---------- 轮次 ---------- */
@@ -111,7 +117,7 @@
     const b = S.bars, F = C.flow, ok = b.length && IV[C.iv] <= 1800, d0 = b.length ? Math.floor(b[b.length - 1].t / 86400) * 86400 : 0;
     X.vp = F.vp && ok && b[0].t <= d0 ? Flow.profile(b, d0) : null; X.sess = F.sess && ok ? Flow.sessions(b) : [];
   }
-  const overlay = (c, size, top) => { const F = C.flow; if (feed && S.price != null) Flow.paint(chart, c, size, top, { gex: F.gex && X.gex, hist: X.hist.filter(h => h[2] === F.mode + F.exp), depth: F.depth && X.depth, pd: F.pd && X.pd, vp: X.vp, sess: X.sess, big: F.big ? X.big.list.filter(b => b.q >= F.bigMin) : [] }, C.theme); };
+  const overlay = (c, size, top) => { const F = C.flow; if (feed && S.price != null) Flow.paint(chart, c, size, top, { full: F.full, gex: F.gex && X.gex, hist: X.hist.filter(h => h[2] === F.mode + F.exp), depth: F.depth && X.depth, pd: F.pd && X.pd, vp: X.vp, sess: X.sess, big: F.big ? X.big.list.filter(b => b.q >= F.bigMin) : [] }, C.theme); };
   const MODE = { oi: 'OI', vol: 'VOL', both: 'OI+VOL' }, EXP = { '0dte': '最近到期', '7d': '7天内', all: '全部到期' };
 
   /* ---------- 行情 ---------- */
@@ -184,7 +190,7 @@
     feed.setInterval(C.iv);
     if (!f.live) {
       $('banner').hidden = false;
-      $('banner').innerHTML = '<span>连不上币安行情，当前是<b>随机生成的演示价格</b>，不是真实 BTC 价格。演示账户与实时账户分开记录。</span><button id="retry">重试连接</button>';
+      $('banner').innerHTML = '<span>连不上币安，当前是<b>随机生成的演示价格</b>，账户单独记录。</span><button id="retry">重试连接</button>';
       $('retry').onclick = () => start(true);
     }
     opt.stop(); Object.assign(X, { chain: null, gex: null, depth: null, depthAt: 0, pd: null, pdDay: null, vp: null, err: false, hist: f.live ? load(fk('gex'), []) : [], big: new Flow.BigTrades(f.live ? load(fk('big'), []) : []) });
@@ -200,11 +206,12 @@
     const n = S.bars.length; if (!n || !chart.vals) return;
     let i = n - 1; if (chart.hover != null) { const j = Math.round(chart.idx(chart.hover)); if (j >= 0 && j < n) i = j; }
     const b = S.bars[i], d = b.c - (i ? S.bars[i - 1].c : b.o), pc = d / (b.c - d) * 100, k = cl(d);
-    let h = `<div><b>比特币 / USDT · ${IVN[C.iv]} · ${feed.name}</b></div><div>` + [['开', b.o], ['高', b.h], ['低', b.l], ['收', b.c]].map(([a, v]) => `<span>${a}<span class="${k}">${f2(v)}</span></span>`).join('') + `<span class="${k}">${sg(d)} (${sg(pc)}%)</span></div>`;
+    let h = `<div><b>比特币 / USDT · ${IVN[C.iv]} · ${feed.name}</b></div><div class="o">` + [['开', b.o], ['高', b.h], ['低', b.l], ['收', b.c]].map(([a, v]) => `<span>${a}<span class="${k}">${f2(v)}</span></span>`).join('') + `<span class="${k}">${sg(d)} (${sg(pc)}%)</span></div>`;
     for (const id of Object.keys(chart.vals)) {
       const I = EChart.INDS[id], v = chart.vals[id].map(a => a[i]);
       h += `<div class="i"><span>${I.name}${C.inds[id].p ? ' ' + C.inds[id].p : ''}</span><span style="color:${I.color || 'inherit'}">${v.map(x => x == null ? '—' : f2(Array.isArray(x) ? x[1] : x)).join('　')}</span></div>`;
     }
+    B.classList.toggle('hov', chart.hover != null);
     if (C.flow.gex) {
       const g = X.gex, m = v => (v > 0 ? '+' : '') + (v / 1e6).toFixed(1) + 'M', L = g && g.levels;
       h += `<div class="i"><span>GEX ${EXP[C.flow.exp]} · ${MODE[C.flow.mode]}</span>` + (g ? `<span>净额 <span class="${cl(g.net)}">${m(g.net)}</span></span><span>${L.filter(l => l.n.startsWith('KING')).map(l => l.n + ' ' + l.k).join('　')}</span><span>ZERO γ ${g.zero ? g.zero.toFixed(0) : '—'}</span>${feed.live && Date.now() - X.at > 180000 ? '<span class="r">数据已过期</span>' : ''}` : `<span>${X.err ? '连不上 Deribit，重试中' : '加载中'}</span>`) + '</div>';
@@ -296,7 +303,7 @@
     saveAcc(); S.dirty = true;
     const a = (o.act === 'buy' ? '买入' : '卖出') + SIDE[o.side], q = r.filled;
     toast((q.shares ? `${a} ${f2(q.shares)} 份，均价 ${q.avg.toFixed(3)}` : `${a} 已挂单 @${o.price.toFixed(2)}`) + (q.shares && r.rest ? `，剩余 ${f2(r.rest)} 份挂单中` : ''));
-    if (o.act === 'sell' && !quiet) $('iAmt').value = '';
+    if (o.act === 'sell' && !quiet) $('iAmt').value = ''; if (!quiet) sheet(false);
     frame();
   }
 
@@ -308,7 +315,7 @@
     if (body._k !== id) { body._k = id; body.innerHTML = `<table><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody></tbody></table>`; }
     const tb = body.querySelector('tbody');
     while (tb.children.length > rows.length) tb.lastChild.remove();
-    rows.forEach((r, i) => { let tr = tb.children[i]; if (!tr) { tr = document.createElement('tr'); tb.append(tr); } patch(tr, r.map(String), '', 'td'); });
+    rows.forEach((r, i) => { let tr = tb.children[i]; if (!tr) { tr = document.createElement('tr'); tb.append(tr); } patch(tr, r.map(String), '', 'td'); if (!tr._h) { tr._h = 1; heads.forEach((h, j) => { const c = tr.children[j]; c.dataset.h = h; c.className = h === '合约' ? 'w' : h === '' ? 'a' : ''; }); } });
   }
   function equity(rds) {
     let e = acc.s.cash; for (const o of acc.s.orders) e += o.reserve;
@@ -318,7 +325,7 @@
   function dock(rds) {
     const a = acc.s, now = feed.now(), P = Object.values(a.positions), t = S.ui.tab;
     document.querySelectorAll('#dockTabs [data-t]').forEach(b => { const k = b.dataset.t, n = k === 'pos' ? P.length : k === 'ord' ? a.orders.length : 0; b.classList.toggle('on', k === t); const s = { pos: '持仓', ord: '挂单', fil: '成交', his: '盈亏记录', sta: '统计' }[k] + (n ? ` ${n}` : ''); if (b.textContent !== s) b.textContent = s; });
-    if (C.fold) return;
+    if (C.fold && !MQ.matches) return; if (MQ.matches && B.dataset.v !== 'pos' && B.dataset.v !== 'sta') { return; }
     if (t === 'pos') table(t, ['合约', '方向', '份数', '成本均价', '现价', '市值', '浮动盈亏', '剩余', ''], P.map(p => {
       const m = mark(p, rds), v = m * p.shares, l = p.start + p.dur - now, d = v - p.cost;
       return [name(p), sideH(p.side), f2(p.shares) + (p.locked ? `（挂单 ${f2(p.locked)}）` : ''), (p.cost / p.shares).toFixed(3), l > 0 ? m.toFixed(2) : '—', l > 0 ? f2(v) : '—', l > 0 ? `<span class="${cl(d)}">${sg(d)} (${sg(d / p.cost * 100)}%)</span>` : '—', l > 0 ? `${pad(Math.floor(l / 60))}:${pad(Math.floor(l % 60))}` : '结算中', l > 0 ? `<button class="mini" data-close="${p.id}">市价卖出</button>` : ''];
@@ -348,7 +355,7 @@
     }
     for (const f of F) if (!live(f)) { const up = (f.side === 'up') === (f.act === 'buy'); arrows.push({ t: f.t, up, good: f.act === 'buy' ? f.side === 'up' : f.pnl > 0, text: (f.act === 'buy' ? '买' : '卖') + SIDE[f.side] + (f.pnl == null ? '' : ' ' + sg(f.pnl)) }); }
     for (const h of s.history.slice(0, 100)) if (h.how === 'settled') arrows.push({ t: h.start + h.dur - 1, up: h.side !== 'up', good: h.pnl > 0, text: '结算 ' + sg(h.pnl) });
-    return { open, arrows };
+    arrows.sort((a, b) => b.t - a.t); return { open, arrows: arrows.slice(0, 12).map((a, i) => i < 4 ? a : { ...a, text: '' }) }; // 只留最近的，旧的不带文字
   }
   function pnlTags(rds) {
     const box = $('ptags'), H = chart.chart.panes()[0].getHeight(), now = feed.now(), used = [];
@@ -359,7 +366,7 @@
       let e = box.children[i]; if (!e) { e = document.createElement('div'); e.innerHTML = '<span></span><b></b><button title="市价卖出" aria-label="市价卖出">×</button>'; box.append(e); }
       const p = o.p, end = now >= o.end, d = mark(p, rds) * p.shares + p.got - p.spent;
       e.className = 'ptag ' + p.side; e.style.top = o.y - 12 + 'px';
-      const a = `${SIDE[p.side]} ${E.DURS[p.dur]} · ${f2(p.shares)}份`, b = end ? '结算中' : `${sg(d)} (${sg(d / p.spent * 100)}%)`;
+      const a = MQ.matches ? `${SIDE[p.side]} ${E.DURS[p.dur]}` : `${SIDE[p.side]} ${E.DURS[p.dur]} · ${f2(p.shares)}份`, b = end ? '结算中' : `${sg(d)} (${sg(d / p.spent * 100)}%)`;
       if (e.children[0].textContent !== a) e.children[0].textContent = a; if (e.children[1].textContent !== b) e.children[1].textContent = b;
       e.children[1].className = end ? '' : cl(d); e.children[2].dataset.close = p.id; e.children[2].hidden = end;
     });
@@ -374,8 +381,11 @@
   function dlgInd() {
     const F = C.flow, ck = (k, n, x = '') => `<div class="st"><label><input type="checkbox" data-f="${k}" ${F[k] ? 'checked' : ''}> ${n}</label>${x}</div>`;
     const sel = (k, o) => `<select data-s="${k}" aria-label="${k}">${Object.entries(o).map(([v, n]) => `<option value="${v}" ${F[k] === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
-    const d = dialog('指标', '<h4>订单流与期权</h4>' + ck('gex', 'GEX 价位', `<span>${sel('mode', MODE)} ${sel('exp', EXP)}</span>`) + ck('depth', '盘口深度') + ck('vp', '当日成交量分布 (POC / VAH / VAL)') + ck('pd', '前日高低点 PDH / PDL') + ck('sess', '亚欧美时段高低') + ck('big', '大单气泡（≥ BTC）', `<input type="number" min="1" max="1000" id="bigMin" value="${F.bigMin}" aria-label="大单阈值">`) + '<p class="p">GEX 用 Deribit 期权数据计算，每分钟更新。大单和 GEX 强度点从打开页面时开始累积。</p><h4>技术指标</h4>' + Object.entries(EChart.INDS).map(([k, I]) => `<div class="st"><label><input type="checkbox" data-i="${k}" ${C.inds[k].on ? 'checked' : ''}> ${I.name}${k === 'macd' ? ' (12, 26, 9)' : ''}</label>${I.p ? `<input type="number" min="1" max="500" data-p="${k}" value="${C.inds[k].p}" aria-label="${I.name} 周期">` : ''}</div>`).join(''));
+    const d = dialog('指标', `<div class="pre">${Object.entries(PRE).map(([k, v]) => `<button data-pre="${k}" class="${curPre() === k ? 'on' : ''}">${v[0]}<small>${v[1]}</small></button>`).join('')}</div>` + '<h4>订单流与期权</h4>' + ck('gex', 'GEX 价位', `<span>${sel('mode', MODE)} ${sel('exp', EXP)}</span>`) + ck('full', 'GEX 细节（次要价位、强度条、历史点）') + ck('depth', '盘口深度') + ck('vp', '当日成交量分布 (POC / VAH / VAL)') + ck('pd', '前日高低点 PDH / PDL') + ck('sess', '亚欧美时段高低') + ck('big', '大单气泡（≥ BTC）', `<input type="number" min="1" max="1000" id="bigMin" value="${F.bigMin}" aria-label="大单阈值">`) + '<p class="p">GEX 用 Deribit 期权数据计算，每分钟更新。大单和 GEX 强度点从打开页面时开始累积。</p><h4>技术指标</h4>' + Object.entries(EChart.INDS).map(([k, I]) => `<div class="st"><label><input type="checkbox" data-i="${k}" ${C.inds[k].on ? 'checked' : ''}> ${I.name}${k === 'macd' ? ' (12, 26, 9)' : ''}</label>${I.p ? `<input type="number" min="1" max="500" data-p="${k}" value="${C.inds[k].p}" aria-label="${I.name} 周期">` : ''}</div>`).join(''));
+    d.querySelectorAll('[data-pre]').forEach(b => b.onclick = () => { applyPre(b.dataset.pre); saveSet(); chart.setInds(C.inds); flowBars(); flowSlow(true); legend(); chart.redraw(); dlgInd(); });
+    const mark = () => d.querySelectorAll('[data-pre]').forEach(b => b.classList.toggle('on', curPre() === b.dataset.pre));
     d.onchange = e => {
+      setTimeout(mark);
       const { i, p, f, s } = e.target.dataset, F = C.flow;
       if (f || s || e.target.id === 'bigMin') { if (f) F[f] = e.target.checked; else if (s) F[s] = e.target.value; else e.target.value = F.bigMin = Math.max(1, +e.target.value || 10); saveSet(); calcGex(); flowBars(); flowSlow(true); legend(); chart.redraw(); return; }
       if (i) C.inds[i].on = e.target.checked;
@@ -424,11 +434,23 @@
     if (canTrade()) for (const d in rds) for (const m of acc.match(rds[d], rds[d].book, now, S.price)) { S.dirty = true; toast(`限价单成交：${m.o.act === 'buy' ? '买入' : '卖出'}${SIDE[m.o.side]} ${f2(m.shares)} 份 @${m.o.price.toFixed(2)}`); }
     if (S.dirty) saveAcc();
     panel(); dock(rds); pnlTags(rds); S.dirty = false;
-    txt('equity', f2(equity(rds))); txt('cash', f2(acc.s.cash)); barClock(); feedState();
+    txt('equity', f2(equity(rds))); txt('cash', f2(acc.s.cash)); barClock(); if (MQ.matches) mobile(rds); feedState();
     const z = EChart.TZ / 3600; txt('clock', `${pad(new Date(now * 1000).getHours())}:${pad(new Date(now * 1000).getMinutes())}:${pad(new Date(now * 1000).getSeconds())} (UTC${z >= 0 ? '+' : ''}${z})`);
     document.title = `${f2(S.price)} BTC 事件合约模拟盘`;
   }
-  function theme() { document.documentElement.dataset.theme = C.theme; chart.theme(C.theme, C.gap); }
+  /* ---------- 手机布局 ---------- */
+  function sheet(on) { B.classList.toggle('sheet', on); if (!on) document.activeElement.blur(); else frame(); }
+  function view(v) { sheet(false); B.dataset.v = v; if (v === 'sta') S.ui.tab = 'sta'; else if (v === 'pos' && S.ui.tab === 'sta') S.ui.tab = 'pos'; document.querySelectorAll('#mnav button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); S.dirty = true; frame(); }
+  function mobile(rds) {
+    const rd = rds[C.dur], q = s => { const l = E.sideBook(rd.book, s).asks[0]; return l ? l.price.toFixed(2) : '—'; };
+    for (const [id, s] of [['mUp', 'up'], ['mDown', 'down']]) if ($(id).lastChild.textContent !== q(s)) $(id).lastChild.textContent = q(s);
+    txt('mCd', $('cd').textContent); $('mCd').className = $('cd').className.includes('hot') ? 'hot' : '';
+    const v = rd.avg ?? S.price, d = rd.base == null ? null : v - rd.base; txt('mDiff', d == null ? '基准确认中' : (rd.avg != null ? '均价 ' : '距基准 ') + sg(d)); $('mDiff').className = d == null ? '' : d >= 0 ? 'g' : 'r';
+    txt('shT', E.DURS[C.dur] + ' ' + $('cd').textContent); txt('shD', d == null ? '' : `基准 ${f2(rd.base)}　${sg(d)}`);
+    txt('mEq', $('equity').textContent); txt('mCash', f2(acc.s.cash)); const n = Object.keys(acc.s.positions).length + acc.s.orders.length; txt('mPos', '持仓' + (n ? ' ' + n : ''));
+    B.classList.toggle('away', chart.chart.timeScale().scrollPosition() < -3);
+  }
+  function theme() { $('tc').content = C.theme === 'dark' ? '#0f0f0f' : '#ffffff'; document.documentElement.dataset.theme = C.theme; chart.theme(C.theme, C.gap); }
 
   /* ---------- 事件绑定 ---------- */
   chart = new EChart.Chart($('chart'), {
@@ -437,13 +459,13 @@
   });
   chart.cfg = C.inds; theme(); chart.setInds(C.inds);
   $('ivs').innerHTML = Object.entries(IVN).map(([k, v]) => `<button data-iv="${k}">${v}</button>`).join('');
-  $('durs').innerHTML = Object.entries(E.DURS).map(([k, v]) => `<button data-d="${k}">${v}</button>`).join('');
+  $('mDurs').innerHTML = $('durs').innerHTML = Object.entries(E.DURS).map(([k, v]) => `<button data-d="${k}">${v}</button>`).join('');
   $('tools').innerHTML = TOOLS.map(t => t ? `<button data-k="${t[0]}" title="${t[1]}" aria-label="${t[1]}"><svg viewBox="0 0 28 28">${t[2]}</svg></button>` : '<hr>').join('');
   const marks = () => { document.querySelectorAll('[data-iv]').forEach(b => b.classList.toggle('on', b.dataset.iv === C.iv)); document.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', +b.dataset.d === C.dur)); $('dock').classList.toggle('fold', C.fold); };
   marks(); tools(); setUi({});
   const on = (id, sel, fn) => $(id).addEventListener('click', e => { const b = e.target.closest(sel); if (b) fn(b, e); });
   on('ivs', 'button', async b => { C.iv = b.dataset.iv; saveSet(); marks(); if (!feed) return; feed.setInterval(C.iv); try { await loadBars(true); } catch { toast('K 线加载失败，请重试', 'lose'); } });
-  on('durs', 'button', b => { C.dur = +b.dataset.d; saveSet(); marks(); $('hint').textContent = ''; if (feed) { setUi({ side: S.ui.side }); loadPast(C.dur); frame(); } });
+  for (const id of ['durs', 'mDurs']) on(id, 'button', b => { C.dur = +b.dataset.d; saveSet(); marks(); $('hint').textContent = ''; if (feed) { setUi({ side: S.ui.side }); loadPast(C.dur); frame(); } });
   on('tools', 'button', b => pickTool(b.dataset.k));
   on('acts', 'button', b => setUi({ act: b.dataset.a, side: S.ui.side })); on('types', 'button', b => setUi({ type: b.dataset.y }));
   $('sUp').onclick = () => setUi({ side: 'up' }); $('sDown').onclick = () => setUi({ side: 'down' });
@@ -466,6 +488,14 @@
   $('btnShot').onclick = () => dl(chart.chart.takeScreenshot().toDataURL(), 'BTCUSDT.png');
   $('btnNow').onclick = () => chart.chart.timeScale().scrollToRealTime(); $('btnAuto').onclick = () => chart.chart.priceScale('right').applyOptions({ autoScale: true });
   document.querySelectorAll('[data-sc]').forEach(b => b.onclick = () => { const s = chart.chart.priceScale('right'), m = s.options().mode === +b.dataset.sc ? 0 : +b.dataset.sc; s.applyOptions({ mode: m }); document.querySelectorAll('[data-sc]').forEach(x => x.classList.toggle('on', +x.dataset.sc === m)); });
+  B.dataset.v = 'chart'; on('mnav', 'button', b => view(b.dataset.v)); view('chart');
+  for (const [id, s] of [['mUp', 'up'], ['mDown', 'down']]) $(id).onclick = () => { if (!feed || S.price == null) return; setUi({ act: 'buy', side: s }); $('hint').textContent = ''; sheet(true); };
+  $('shX').onclick = $('scrim').onclick = () => sheet(false); $('mOut').onclick = () => $('btnOut').click();
+  $('btnDraw').onclick = () => { const v = B.classList.toggle('draw'); $('btnDraw').classList.toggle('on', v); if (!v) pickTool('cursor'); };
+  B.classList.toggle('lg', C.lg); $('btnLg').onclick = () => { C.lg = B.classList.toggle('lg'); saveSet(); };
+  const fit = () => { chart.compact(MQ.matches); if (!MQ.matches) sheet(false); }; MQ.addEventListener('change', fit); fit();
+  if (window.visualViewport) { const kb = () => { const v = visualViewport, k = innerHeight - v.height - v.offsetTop; document.documentElement.style.setProperty('--kb', (k > 80 && v.scale < 1.05 ? k : 0) + 'px'); }; visualViewport.addEventListener('resize', kb); visualViewport.addEventListener('scroll', kb); }
+  document.addEventListener('visibilitychange', () => { if (document.hidden || !feed || S.price == null) return; if (feed.live && Date.now() - S.lastTick > 3000) feed.wake(); flowSlow(); settleDue(); });
   addEventListener('keydown', e => {
     if (e.target.matches('input') || $('dlg').open) return;
     if (e.key === 'Escape') pickTool('cursor'); else if ((e.key === 'Delete' || e.key === 'Backspace') && chart.sel) pickTool('del');

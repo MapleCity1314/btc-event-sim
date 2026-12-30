@@ -123,6 +123,9 @@
       if (this.bars.length) this.setInds(this.cfg);
       this.redraw();
     }
+    compact(on) { // 手机：收窄价格轴、减少右侧留白
+      this.small = on; this.chart.applyOptions({ layout: { fontSize: on ? 11 : 12 }, rightPriceScale: { minimumWidth: on ? 62 : 78 }, timeScale: { rightOffset: on ? 7 : 12 } });
+    }
     setGap(g) { this.gap = g; this.candles.applyOptions({ gap: g }); this.lines.forEach(l => l.candle && l.s.applyOptions({ gap: g })); }
     redraw() { this.req && this.req(); }
     _pt(b) { return { time: b.t + TZ, open: b.o, high: b.h, low: b.l, close: b.c }; }
@@ -133,7 +136,7 @@
       if (reset) {
         this.chart.priceScale('right').applyOptions({ autoScale: true });
         const n = bars.length, vis = Math.max(20, Math.floor(this.chart.timeScale().width() / 9));
-        this.chart.timeScale().setVisibleLogicalRange({ from: n - vis + 12, to: n + 12 });
+        this.chart.timeScale().setVisibleLogicalRange({ from: n - vis + (this.small ? 7 : 12), to: n + (this.small ? 7 : 12) });
       }
     }
     updateLast() {
@@ -214,29 +217,29 @@
       const x0 = this.x(r.start), x1 = this.x(r.end), xt = this.x(r.end - r.twapN), H = size.height, t = this.t;
       if (x0 == null || x1 == null) return;
       if (!top) {
-        c.fillStyle = t.round; c.fillRect(x0, 0, x1 - x0, H);
         c.fillStyle = t.twap; c.fillRect(xt, 0, Math.max(2, x1 - xt), H);
         return;
       }
       c.save(); c.lineWidth = 1; c.font = '11px -apple-system, sans-serif';
-      c.strokeStyle = t.cross; c.setLineDash([2, 3]);
+      c.strokeStyle = t.cross; c.globalAlpha = .5; c.setLineDash([2, 4]);
       for (const x of [x0, x1]) { c.beginPath(); c.moveTo(Math.round(x) + .5, 0); c.lineTo(Math.round(x) + .5, H); c.stroke(); }
+      c.globalAlpha = 1;
       if (r.base != null) {
         const y = this.y(r.base);
         if (y != null) {
           c.strokeStyle = '#2962FF'; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(Math.max(0, x0), Math.round(y) + .5); c.lineTo(size.width, Math.round(y) + .5); c.stroke();
-          tag(c, '基准 ' + r.base.toFixed(2), Math.max(4, Math.min(x1 + 4, size.width - 104)), y, '#2962FF');
+          tag(c, this.small ? '基准' : '基准 ' + r.base.toFixed(2), this.small ? size.width - 34 : Math.max(4, Math.min(x1 + 4, size.width - 104)), y, '#2962FF');
         }
       }
       if (r.avg != null) {
         const y = this.y(r.avg);
-        if (y != null) { c.strokeStyle = '#FF6D00'; c.setLineDash([]); c.lineWidth = 2; c.beginPath(); c.moveTo(xt, y); c.lineTo(Math.max(xt + 12, x1), y); c.stroke(); tag(c, '均价 ' + r.avg.toFixed(2), Math.max(4, Math.min(x1 + 4, size.width - 104)), y + (r.base != null && Math.abs(this.y(r.base) - y) < 18 ? (r.avg >= r.base ? -19 : 19) : 0), '#FF6D00'); }
+        if (y != null) { c.strokeStyle = '#FF6D00'; c.setLineDash([]); c.lineWidth = 2; c.beginPath(); c.moveTo(xt, y); c.lineTo(Math.max(xt + 12, x1), y); c.stroke(); tag(c, this.small ? '均价' : '均价 ' + r.avg.toFixed(2), this.small ? size.width - 34 : Math.max(4, Math.min(x1 + 4, size.width - 104)), y + (r.base != null && Math.abs(this.y(r.base) - y) < 18 ? (r.avg >= r.base ? -19 : 19) : 0), '#FF6D00'); }
       }
       c.setLineDash([]);
       const mk = this.o.marks(), snap = t => Math.floor(t / this.sec) * this.sec;
       for (const p of mk.open) { // 持仓中：成本线，盈亏标签由页面元素显示
         const y = this.y(p.px), a = this.x(snap(p.t)), b = this.x(p.end); if (y == null || a == null) continue;
-        c.strokeStyle = p.side === 'up' ? '#089981' : '#F23645'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(Math.min(a, size.width * .3), y); c.lineTo(Math.max(b, size.width), y); c.stroke();
+        c.strokeStyle = p.side === 'up' ? '#089981' : '#F23645'; c.lineWidth = 1; c.globalAlpha = .6; c.beginPath(); c.moveTo(0, y); c.lineTo(size.width, y); c.stroke(); c.globalAlpha = 1;
       }
       c.textAlign = 'center'; c.font = '600 11px -apple-system, sans-serif'; const used = {};
       for (const m of mk.arrows) { // 已完成：进出场箭头，贴在 K 线外侧
@@ -246,7 +249,7 @@
         const y0 = this.y(m.up ? k.l : k.h); if (y0 == null) continue; const y = y0 + s * (5 + (n - 1) * 32);
         c.fillStyle = m.good ? '#089981' : '#F23645';
         c.beginPath(); c.moveTo(x, y); c.lineTo(x - 6, y + 7 * s); c.lineTo(x - 2, y + 7 * s); c.lineTo(x - 2, y + 15 * s); c.lineTo(x + 2, y + 15 * s); c.lineTo(x + 2, y + 7 * s); c.lineTo(x + 6, y + 7 * s); c.fill();
-        c.textBaseline = 'middle'; c.fillText(m.text, x, y + 23 * s);
+        c.textBaseline = 'middle'; if (m.text) c.fillText(m.text, x, y + 23 * s);
       }
       c.restore();
     }
@@ -280,15 +283,15 @@
         c.restore();
       }
     }
-    _hit(x, y) {
+    _hit(x, y, tol = 1) {
       if (this.hide) return null;
-      const near = (a, b) => { const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy, u = l ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l)) : 0; return Math.hypot(x - a.x - u * dx, y - a.y - u * dy) < 7; };
+      const near = (a, b) => { const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy, u = l ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l)) : 0; return Math.hypot(x - a.x - u * dx, y - a.y - u * dy) < 7 * tol; };
       for (const d of [...this.draws].reverse()) {
         const q = this._xy(d), [a, b] = q; if (a.x == null || a.y == null) continue;
-        if (d.type === 'hline') { if (Math.abs(y - a.y) < 6) return { d, h: -1 }; continue; }
-        if (d.type === 'vline') { if (Math.abs(x - a.x) < 6) return { d, h: -1 }; continue; }
+        if (d.type === 'hline') { if (Math.abs(y - a.y) < 6 * tol) return { d, h: -1 }; continue; }
+        if (d.type === 'vline') { if (Math.abs(x - a.x) < 6 * tol) return { d, h: -1 }; continue; }
         if (b.x == null || b.y == null) continue;
-        const h = q.findIndex(p => Math.hypot(p.x - x, p.y - y) < 9); if (h >= 0) return { d, h };
+        const h = q.findIndex(p => Math.hypot(p.x - x, p.y - y) < 9 * tol); if (h >= 0) return { d, h };
         const A = { x: b.x, y: a.y }, B = { x: a.x, y: b.y };
         let ok = false;
         if (d.type === 'trend') ok = near(a, b);
@@ -307,7 +310,7 @@
       const commit = () => { const d = this.tmp; this.tmp = null; this.draws.push(d); this.setTool('cursor'); this.sel = d; this.o.onDraw(); };
       let drag = null, down = null;
       this.el.addEventListener('pointerdown', e => {
-        const p = pos(e); if (!inside(p) || !this.bars.length || e.button || e.target.closest('.legend,.barclock,.ptag')) return;
+        const p = pos(e); if (!inside(p) || !this.bars.length || e.button || e.target.closest('.legend,.barclock,.ptag,.lgbtn')) return;
         if (this.tool !== 'cursor') {
           const q = this.at(p.x, p.y); if (q.p == null) return;
           if (this.tmp) { this.tmp.pts[1] = q; commit(); down = null; return; }
@@ -315,7 +318,7 @@
           if (this.tool === 'hline' || this.tool === 'vline') return commit();
           this.tmp.pts.push({ ...q }); down = p; this.redraw(); return;
         }
-        const h = this._hit(p.x, p.y); this.sel = h ? h.d : null; this.o.onSelect();
+        const h = this._hit(p.x, p.y, e.pointerType === 'touch' ? 2 : 1); this.sel = h ? h.d : null; this.o.onSelect();
         if (h) { this._lock(true); drag = { ...h, from: this.at(p.x, p.y), pts: h.d.pts.map(q => ({ ...q })) }; }
         this.redraw();
       }, true);

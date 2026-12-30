@@ -85,51 +85,50 @@
   /* ---------- 绘制 ---------- */
   const COL = { light: { pos: '#0b7f78', neg: '#8e3fa0', zero: '#9a7400', g: '#067a6f', r: '#d32f3f', mu: '#6a6a6a', vp: 'rgba(0,0,0,.13)', va: 'rgba(0,0,0,.24)', bg: '#fff', tx: '#0f0f0f' }, dark: { pos: '#62b5ae', neg: '#b06ac0', zero: '#d9b648', g: '#4caf6a', r: '#e5575c', mu: '#8c8c8c', vp: 'rgba(255,255,255,.15)', va: 'rgba(255,255,255,.3)', bg: '#0f0f0f', tx: '#fff' } };
   const F = '-apple-system, sans-serif';
-  function pill(c, text, x, y, col, bg) { c.font = '600 11px ' + F; const w = c.measureText(text).width + 14; c.fillStyle = bg; c.strokeStyle = col; c.lineWidth = 1.5; c.beginPath(); c.roundRect(x, y - 9, w, 18, 9); c.fill(); c.stroke(); c.fillStyle = col; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(text, x + 7, y + .5); return w; }
   function line(c, x0, x1, y, col, dash, w = 1) { c.strokeStyle = col; c.lineWidth = w; c.setLineDash(dash || []); c.beginPath(); c.moveTo(x0, Math.round(y) + .5); c.lineTo(x1, Math.round(y) + .5); c.stroke(); c.setLineDash([]); }
   function paint(ch, c, size, top, d, theme) {
     if (!d || !ch.bars.length) return; const K = COL[theme], W = size.width, H = size.height, vis = y => y != null && y > -5 && y < H + 5;
+    const text = (t, x, y, col, al = 'left') => { c.font = '10px ' + F; c.textAlign = al; c.fillStyle = col; c.fillText(t, x, y); };
     c.save(); c.textBaseline = 'middle';
     if (!top) {
       const v = d.vp;
-      if (v) {
-        const x0 = Math.max(0, ch.x(v.from)), mw = Math.min(130, W * 0.16);
-        v.v.forEach((q, i) => { const y1 = ch.y(v.lo + i * v.w), y0 = ch.y(v.lo + (i + 1) * v.w); if (y0 == null) return; c.fillStyle = i >= v.a && i <= v.z ? K.va : K.vp; c.fillRect(x0, y0, q / v.max * mw, Math.max(1, y1 - y0 - 0.6)); });
-        for (const [n, p] of [['VAH', v.vah], ['POC', v.poc], ['VAL', v.val]]) { const y = ch.y(p); if (!vis(y)) continue; line(c, x0, W, y, K.mu, n === 'POC' ? null : [3, 4]); c.fillStyle = K.mu; c.font = '10px ' + F; c.textAlign = 'left'; c.fillText(n, x0 + mw + 6, y - 7); }
+      if (v) { // 分布贴左侧，只标 POC
+        const x0 = Math.max(0, ch.x(v.from)), mw = Math.min(90, W * 0.12); c.globalAlpha = .55;
+        v.v.forEach((q, i) => { const y1 = ch.y(v.lo + i * v.w), y0 = ch.y(v.lo + (i + 1) * v.w); if (y0 == null) return; c.fillStyle = i >= v.a && i <= v.z ? K.va : K.vp; c.fillRect(x0, y0, q / v.max * mw, Math.max(1, y1 - y0)); });
+        const y = ch.y(v.poc); if (vis(y)) { line(c, x0, x0 + mw + 6, y, K.mu); text('POC', x0 + mw + 9, y, K.mu); } c.globalAlpha = 1;
       }
+      for (const s of d.sess || []) { const a = Math.max(0, ch.x(s.from)), b = Math.min(W, ch.x(s.to)); if (b <= 0 || a >= W) continue; c.globalAlpha = .4; for (const p of [s.h, s.l]) { const y = ch.y(p); if (vis(y)) line(c, a, b, y, K.mu, [2, 5]); } c.globalAlpha = 1; }
       if (d.gex) {
-        let lastX = -99; // 价位强度点：每个时间点上最强的几档
-        for (const h of d.hist) {
-          const x = ch.x(Math.floor(h[0] / ch.sec) * ch.sec); if (x == null || x < 0 || x > W || x - lastX < 6) continue; lastX = x;
-          const mx = Math.max(...h[1].map(r => Math.abs(r[1])));
-          for (const [k, g] of h[1]) { const y = ch.y(k); if (!vis(y)) continue; c.globalAlpha = .25 + .75 * Math.abs(g) / mx; c.fillStyle = g > 0 ? K.pos : K.neg; c.beginPath(); c.arc(x, y, 3, 0, 7); c.fill(); } c.globalAlpha = 1;
+        const main = d.gex.levels.filter(l => d.full || l.n.startsWith('KING')).map(l => ({ n: l.n, p: l.k, col: l.v > 0 ? K.pos : K.neg })); if (d.gex.zero) main.push({ n: 'ZERO γ', p: d.gex.zero, col: K.zero });
+        for (const l of main) { const y = ch.y(l.p); if (vis(y)) { c.globalAlpha = .55; line(c, 0, W, y, l.col); c.globalAlpha = 1; } }
+        if (d.full) {
+          let lastX = -99; // 历史强度点
+          for (const h of d.hist) {
+            const x = ch.x(Math.floor(h[0] / ch.sec) * ch.sec); if (x == null || x < 0 || x > W || x - lastX < 8) continue; lastX = x;
+            const mx = Math.max(...h[1].map(r => Math.abs(r[1])));
+            for (const [k, g] of h[1]) { const y = ch.y(k); if (!vis(y)) continue; c.globalAlpha = .15 + .5 * Math.abs(g) / mx; c.fillStyle = g > 0 ? K.pos : K.neg; c.beginPath(); c.arc(x, y, 2, 0, 7); c.fill(); }
+          }
+          c.globalAlpha = .6; for (const r of d.gex.rows) { const y = ch.y(r.k); if (vis(y)) { const w = Math.abs(r.v) / d.gex.max * Math.min(110, W * .16); c.fillStyle = r.v > 0 ? K.pos : K.neg; c.fillRect(W - w, y - 1.5, w, 3); } } c.globalAlpha = 1;
         }
-        for (const l of d.gex.levels) { const y = ch.y(l.k); if (vis(y)) { const col = l.v > 0 ? K.pos : K.neg; c.globalAlpha = .18; line(c, 0, W, y, col, null, 7); c.globalAlpha = 1; line(c, 0, W, y, col, null, 1.5); } }
-        if (d.gex.zero) { const y = ch.y(d.gex.zero); if (vis(y)) { c.globalAlpha = .18; line(c, 0, W, y, K.zero, null, 7); c.globalAlpha = 1; line(c, 0, W, y, K.zero, null, 1.5); } }
       }
-      for (const s of d.sess || []) { const a = Math.max(0, ch.x(s.from)), b = Math.min(W, ch.x(s.to)); if (b <= 0 || a >= W) continue; for (const p of [s.h, s.l]) { const y = ch.y(p); if (vis(y)) line(c, a, b, y, K.mu, [4, 4]); } }
-    } else {
-      for (const s of d.sess || []) { const x = ch.x(s.from); if (x > 0 && x < W) { c.font = '10px ' + F; c.fillStyle = K.mu; c.textAlign = 'left'; c.fillText(s.n, x + 4, H - 10); } }
-      if (d.pd) for (const [n, p, col] of [['PDH', d.pd.h, K.g], ['PDL', d.pd.l, K.r]]) { const y = ch.y(p); if (!vis(y)) continue; line(c, 0, W, y, col, [6, 4]); c.font = '11px ' + F; c.fillStyle = col; c.textAlign = 'right'; c.fillText(`${n} ${p.toFixed(2)}`, W - 6, y - 8); }
       if (d.depth) {
         const p0 = ch.candles.coordinateToPrice(0), p1 = ch.candles.coordinateToPrice(H);
         if (p0 > p1) {
-          const bin = step((p0 - p1) / H * 4), b = depthBins(d.depth, bin), mw = Math.min(150, W * .18);
-          for (const [k, q] of b.m) { const y1 = ch.y((+k.slice(1)) * bin), y0 = ch.y((+k.slice(1) + 1) * bin); if (y1 < 0 || y0 > H) continue; c.globalAlpha = .7; c.fillStyle = k[0] === 'b' ? K.g : K.r; const w = q / b.max * mw; c.fillRect(W - w, y0, w, Math.max(1, y1 - y0 - 1)); }
+          const bin = step((p0 - p1) / H * 4), b = depthBins(d.depth, bin), mw = Math.min(80, W * .12); c.globalAlpha = .3;
+          for (const [k, q] of b.m) { const y1 = ch.y((+k.slice(1)) * bin), y0 = ch.y((+k.slice(1) + 1) * bin); if (y1 < 0 || y0 > H) continue; c.fillStyle = k[0] === 'b' ? K.g : K.r; const w = q / b.max * mw; c.fillRect(W - w, y0, w, Math.max(1, y1 - y0 - 1)); }
           c.globalAlpha = 1;
         }
       }
-      if (d.gex) {
-        for (const r of d.gex.rows) { const y = ch.y(r.k); if (vis(y)) { const w = Math.abs(r.v) / d.gex.max * Math.min(200, W * .24); c.fillStyle = r.v > 0 ? K.pos : K.neg; c.fillRect(W - w, y - 2, w, 4); } }
-        const ys = [];
-        const lab = (t, p, col) => { let y = ch.y(p); if (!vis(y)) return; let x = 8; while (ys.some(o => Math.abs(o.y - y) < 19 && o.x === x)) x += 128; ys.push({ x, y }); pill(c, t, x, y, col, K.bg); };
-        for (const l of d.gex.levels) lab(`${l.n} ${l.k}`, l.k, l.v > 0 ? K.pos : K.neg);
-        if (d.gex.zero) lab(`ZERO γ ${d.gex.zero.toFixed(0)}`, d.gex.zero, K.zero);
-      }
+    } else {
+      for (const s of d.sess || []) { const x = ch.x(s.from); if (x > 0 && x < W) text(s.n, x + 4, H - 10, K.mu); }
+      // 价位文字：小字、无底框，互相太近时跳过次要的
+      const ys = [], lab = (t, p, col) => { const y = ch.y(p); if (!vis(y) || y < 58 || ys.some(o => Math.abs(o - y) < 13)) return; ys.push(y); text(t, W - 6, y - 7, col, 'right'); };
+      if (d.gex) { for (const l of d.gex.levels) if (d.full || l.n.startsWith('KING')) lab(`${l.n} ${l.k}`, l.k, l.v > 0 ? K.pos : K.neg); if (d.gex.zero) lab(`ZERO γ ${d.gex.zero.toFixed(0)}`, d.gex.zero, K.zero); }
+      if (d.pd) for (const [n, p, col] of [['PDH', d.pd.h, K.g], ['PDL', d.pd.l, K.r]]) { const y = ch.y(p); if (!vis(y)) continue; c.globalAlpha = .55; line(c, 0, W, y, col, [5, 5]); c.globalAlpha = 1; lab(`${n} ${p.toFixed(0)}`, p, col); }
       for (const b of d.big || []) {
         const x = ch.x(Math.floor(b.t / ch.sec) * ch.sec), y = ch.y(b.p); if (x == null || x < -20 || x > W + 20 || !vis(y)) continue;
-        const r = Math.min(24, 9 + Math.sqrt(b.q)), col = b.sell ? K.r : K.g; c.globalAlpha = .28; c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.globalAlpha = 1; c.strokeStyle = col; c.lineWidth = 1; c.stroke();
-        c.fillStyle = K.tx; c.font = '600 11px ' + F; c.textAlign = 'center'; c.fillText(b.q < 10 ? b.q.toFixed(1) : Math.round(b.q), x, y + .5);
+        const r = Math.min(16, 5 + Math.sqrt(b.q)), col = b.sell ? K.r : K.g; c.globalAlpha = .2; c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.globalAlpha = .7; c.strokeStyle = col; c.lineWidth = 1; c.stroke(); c.globalAlpha = 1;
+        if (r >= 10) { c.fillStyle = K.tx; c.font = '10px ' + F; c.textAlign = 'center'; c.fillText(Math.round(b.q), x, y + .5); }
       }
     }
     c.restore();
