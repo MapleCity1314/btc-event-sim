@@ -11,7 +11,7 @@
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { if (!save.warned) { save.warned = 1; toast('浏览器不允许保存数据，关闭页面后记录会丢失', 'lose'); } } };
 
   /* ---------- 设置与状态 ---------- */
-  const DEF = { theme: 'light', gap: 0.3, iv: '1m', dur: 300, fee: 0.008, minOrder: 1.5, twap: { 300: 30, 900: 60, 3600: 60 }, init: 10000, magnet: false, fold: false, inds: { vol: { on: true }, ma1: { on: false, p: 20 }, ma2: { on: false, p: 60 }, ema1: { on: false, p: 9 }, ema2: { on: false, p: 21 }, boll: { on: false, p: 20 }, rsi: { on: false, p: 14 }, macd: { on: false }, vwap: { on: true }, cvd: { on: false } }, flow: { gex: true, full: false, mode: 'both', exp: '0dte', depth: false, vp: false, pd: false, sess: false, big: false, bigMin: 10 }, lg: false };
+  const DEF = { theme: 'light', gap: 0.3, iv: '1m', dur: 300, fee: 0.008, minOrder: 1.5, twap: { 300: 30, 900: 60, 3600: 60 }, init: 10000, magnet: false, fold: false, inds: { vol: { on: true }, ma1: { on: false, p: 20 }, ma2: { on: false, p: 60 }, ema1: { on: false, p: 9 }, ema2: { on: false, p: 21 }, boll: { on: false, p: 20 }, rsi: { on: false, p: 14 }, macd: { on: false }, vwap: { on: true }, cvd: { on: false } }, flow: { gex: true, full: false, edge: true, mode: 'both', exp: '0dte', depth: false, vp: false, pd: false, sess: false, big: false, bigMin: 10 }, lg: false };
   // 盘面档位：[技术指标, 订单流]
   const PRE = { pure: ['纯净', '只看 K 线', ['vol'], []], lite: ['简洁', 'GEX + VWAP', ['vol', 'vwap'], ['gex']], full: ['全部', '所有订单流', ['vol', 'vwap', 'cvd'], ['gex', 'full', 'depth', 'vp', 'pd', 'sess', 'big']] };
   const applyPre = k => { for (const i in C.inds) C.inds[i].on = PRE[k][2].includes(i); for (const f of ['gex', 'full', 'depth', 'vp', 'pd', 'sess', 'big']) C.flow[f] = PRE[k][3].includes(f); };
@@ -47,11 +47,36 @@
     } else rd.book = { asks: [], bids: [] };
     return rd;
   }
+  // 错价指标：每秒算一次。只在回测过的范围内给信号（5/15 分钟，开始 10 秒后到结束 5 秒前）
+  function edgeOf(rd, now) {
+    const sec = Math.floor(now), W = S.edge;
+    if (W && W.sec === sec && W.key === rd.key && W.fee === C.fee) return W.r;
+    let r;
+    if (!feed.live) r = { msg: '演示行情不适用' };
+    else if (!Edge.FIT[rd.dur]) r = { msg: '1 小时样本不足，不提示' };
+    else {
+      const start = Math.floor(sec / 60) * 60, m = [];
+      for (let t = start - 181 * 60; t < start; t += 60) if (S.m1.has(t)) m.push(S.m1.get(t).c);
+      const p = rd.p == null || m.length < 181 ? null : Edge.fair({ dur: rd.dur, price: S.price, base: rd.base, now, end: rd.end, twapN: rd.twapN, twapSum: (rd.avg || 0) * rd.count, twapCount: rd.count, simSigma: S.sigRel, v5: Edge.vol1s(closes, sec), v15: Edge.vol1m(m, 15), v180: Edge.vol1m(m, 180), probUp: E.probUp });
+      const best = s => (E.sideBook(rd.book, s).asks[0] || {}).price ?? null;
+      if (p == null) r = { msg: '数据准备中' };
+      else { r = Edge.signal(p, best('up'), best('down'), { fee: C.fee }); if (now < rd.start + 10 || now > rd.end - 5) Object.assign(r, { side: null, wait: true }); }
+    }
+    S.edge = { sec, key: rd.key, fee: C.fee, r }; return r;
+  }
+  function edgeRow(rd, now) {
+    const e = $('edge'); e.hidden = !C.flow.edge || S.ui.act !== 'buy'; if (e.hidden) return;
+    const r = edgeOf(rd, now), held = acc.s.fills.some(f => f.key === rd.key && f.act === 'buy'), cap = v => v >= 0.01 ? '≤' + v.toFixed(2) : '不买';
+    const act = r.side && !held; e.className = 'edge' + (act ? ' ' + r.side : '');
+    const h = r.msg ? `<div><span>错价指标</span><span>${r.msg}</span></div>`
+      : `<div><span>公允概率 涨 ${(r.p * 100).toFixed(1)}%</span><b>${act ? `买${SIDE[r.side]} 每份预期 +${(r.edge * 100).toFixed(1)}¢` : held ? '本轮已买过' : r.wait ? '等待下一轮' : '无信号'}</b></div><div><span>最高可买价</span><span>涨 ${cap(r.maxUp)}　跌 ${cap(r.maxDown)}</span></div>`;
+    if (e._h !== h) e.innerHTML = e._h = h;
+  }
   function calcSigma() {
     const a = [...S.m1.values()].sort((x, y) => x.t - y.t).slice(-61);
     if (a.length < 10) return;
     let s = 0; for (let i = 1; i < a.length; i++) s += Math.log(a[i].c / a[i - 1].c) ** 2;
-    S.sigma = Math.max(1.5e-5, Math.sqrt(s / (a.length - 1) / 60)) * a[a.length - 1].c;
+    S.sigRel = Math.max(1.5e-5, Math.sqrt(s / (a.length - 1) / 60)); S.sigma = S.sigRel * a[a.length - 1].c;
   }
   const canTrade = () => S.price != null && S.online && Date.now() - S.lastTick < 8000;
 
@@ -280,6 +305,7 @@
     const pick = s => { const b = E.sideBook(rd.book, s), l = (u.act === 'buy' ? b.asks : b.bids)[0]; return l ? l.price.toFixed(2) : '—'; };
     $('sUp').lastChild.textContent !== pick('up') && ($('sUp').lastChild.textContent = pick('up')); $('sDown').lastChild.textContent !== pick('down') && ($('sDown').lastChild.textContent = pick('down'));
 
+    edgeRow(rd, now);
     const o = order(), buy = u.act === 'buy', lim = u.type === 'limit';
     let sh, no;
     if (lim) { sh = buy ? (o.price > 0 ? E.r2down(o.amount / o.price) : 0) : o.shares; no = sh * (o.price || 0); }
@@ -381,7 +407,7 @@
   function dlgInd() {
     const F = C.flow, ck = (k, n, x = '') => `<div class="st"><label><input type="checkbox" data-f="${k}" ${F[k] ? 'checked' : ''}> ${n}</label>${x}</div>`;
     const sel = (k, o) => `<select data-s="${k}" aria-label="${k}">${Object.entries(o).map(([v, n]) => `<option value="${v}" ${F[k] === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
-    const d = dialog('指标', `<div class="pre">${Object.entries(PRE).map(([k, v]) => `<button data-pre="${k}" class="${curPre() === k ? 'on' : ''}">${v[0]}<small>${v[1]}</small></button>`).join('')}</div>` + '<h4>订单流与期权</h4>' + ck('gex', 'GEX 价位', `<span>${sel('mode', MODE)} ${sel('exp', EXP)}</span>`) + ck('full', 'GEX 细节（次要价位、强度条、历史点）') + ck('depth', '盘口深度') + ck('vp', '当日成交量分布 (POC / VAH / VAL)') + ck('pd', '前日高低点 PDH / PDL') + ck('sess', '亚欧美时段高低') + ck('big', '大单气泡（≥ BTC）', `<input type="number" min="1" max="1000" id="bigMin" value="${F.bigMin}" aria-label="大单阈值">`) + '<p class="p">GEX 用 Deribit 期权数据计算，每分钟更新。大单和 GEX 强度点从打开页面时开始累积。</p><h4>技术指标</h4>' + Object.entries(EChart.INDS).map(([k, I]) => `<div class="st"><label><input type="checkbox" data-i="${k}" ${C.inds[k].on ? 'checked' : ''}> ${I.name}${k === 'macd' ? ' (12, 26, 9)' : ''}</label>${I.p ? `<input type="number" min="1" max="500" data-p="${k}" value="${C.inds[k].p}" aria-label="${I.name} 周期">` : ''}</div>`).join(''));
+    const d = dialog('指标', `<div class="pre">${Object.entries(PRE).map(([k, v]) => `<button data-pre="${k}" class="${curPre() === k ? 'on' : ''}">${v[0]}<small>${v[1]}</small></button>`).join('')}</div>` + '<h4>下单面板</h4>' + ck('edge', '错价指标（公允概率与最高可买价）') + '<h4>订单流与期权</h4>' + ck('gex', 'GEX 价位', `<span>${sel('mode', MODE)} ${sel('exp', EXP)}</span>`) + ck('full', 'GEX 细节（次要价位、强度条、历史点）') + ck('depth', '盘口深度') + ck('vp', '当日成交量分布 (POC / VAH / VAL)') + ck('pd', '前日高低点 PDH / PDL') + ck('sess', '亚欧美时段高低') + ck('big', '大单气泡（≥ BTC）', `<input type="number" min="1" max="1000" id="bigMin" value="${F.bigMin}" aria-label="大单阈值">`) + '<p class="p">GEX 用 Deribit 期权数据计算，每分钟更新。大单和 GEX 强度点从打开页面时开始累积。</p><h4>技术指标</h4>' + Object.entries(EChart.INDS).map(([k, I]) => `<div class="st"><label><input type="checkbox" data-i="${k}" ${C.inds[k].on ? 'checked' : ''}> ${I.name}${k === 'macd' ? ' (12, 26, 9)' : ''}</label>${I.p ? `<input type="number" min="1" max="500" data-p="${k}" value="${C.inds[k].p}" aria-label="${I.name} 周期">` : ''}</div>`).join(''));
     d.querySelectorAll('[data-pre]').forEach(b => b.onclick = () => { applyPre(b.dataset.pre); saveSet(); chart.setInds(C.inds); flowBars(); flowSlow(true); legend(); chart.redraw(); dlgInd(); });
     const mark = () => d.querySelectorAll('[data-pre]').forEach(b => b.classList.toggle('on', curPre() === b.dataset.pre));
     d.onchange = e => {
