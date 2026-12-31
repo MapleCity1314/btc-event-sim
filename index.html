@@ -57,6 +57,7 @@ table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:12.500px}
 .ticket{border-top:1px solid var(--ln);padding:10px 0}.row2{display:flex;justify-content:space-between;margin-bottom:9px}.lines button{padding:3px 0;margin-right:16px;color:var(--mu);border-bottom:2px solid transparent}.lines:last-child button{margin:0 0 0 14px}.lines .on{color:var(--tx);font-weight:600;border-color:var(--ac)}
 .ud{display:flex;gap:8px;margin-bottom:9px}.ud button{flex:1;height:46px;border-radius:6px;display:flex;justify-content:space-between;align-items:center;padding:0 13px;font-size:15px;border:1px solid var(--fb)}.ud .up{color:var(--up)}.ud .down{color:var(--dn)}.ud .up.on{background:#067a6f;color:#fff;border-color:#067a6f}.ud .down.on{background:#d32f3f;color:#fff;border-color:#d32f3f}
 .fld{display:flex;align-items:center;border:1px solid var(--fb);border-radius:6px;height:36px;padding:0 10px;margin-bottom:8px;background:var(--fld)}.fld:focus-within{border-color:var(--ac)}.fld span,.fld em{color:var(--mu);font-style:normal;flex:none}.fld input{flex:1;min-width:0;border:0;background:none;text-align:right;outline:0;padding:0 8px}.fld button{width:26px;height:26px;border-radius:4px;font-size:16px}.fld button:hover{background:var(--hv)}
+.edge{border:1px solid var(--ln);border-radius:6px;padding:6px 10px;margin-bottom:8px;font-size:12px;color:var(--mu);font-variant-numeric:tabular-nums}.edge div{display:flex;justify-content:space-between;gap:8px;white-space:nowrap}.edge b{color:var(--tx)}.edge.up{border-color:var(--up)}.edge.up b{color:var(--up)}.edge.down{border-color:var(--dn)}.edge.down b{color:var(--dn)}
 .quick{display:flex;gap:6px;margin-bottom:8px}.quick button{flex:1;border:1px solid var(--ln);border-radius:4px;padding:3px 0;font-size:12px}.quick button:hover{background:var(--hv)}
 dl{margin:0 0 9px;display:grid;grid-template-columns:auto auto;row-gap:3px;font-size:12.500px}dt{color:var(--mu)}dd{margin:0;text-align:right}
 .go{width:100%;height:42px;border-radius:6px;color:#fff;font-weight:600;font-size:15px;background:#067a6f}.go.down{background:#d32f3f}.go:disabled{opacity:.45;cursor:not-allowed}.hint{font-size:12px;color:var(--dn);min-height:17px;margin-top:4px}
@@ -160,6 +161,7 @@ dialog{border:0;border-radius:8px;background:var(--bg);color:var(--tx);padding:0
       <div class="shead m"><b id="shT"></b><span id="shD"></span><button id="shX" aria-label="关闭">×</button></div>
       <div class="row2"><div class="lines" id="acts"><button data-a="buy">买入</button><button data-a="sell">卖出</button></div><div class="lines" id="types"><button data-y="market">市价</button><button data-y="limit">限价</button></div></div>
       <div class="ud"><button class="up" id="sUp"><span>涨</span><b>—</b></button><button class="down" id="sDown"><span>跌</span><b>—</b></button></div>
+      <div class="edge" id="edge" hidden></div>
       <label class="fld" id="fPrice"><span>价格</span><button type="button" data-step="-1">−</button><input id="iPrice" inputmode="decimal" autocomplete="off"><button type="button" data-step="1">+</button></label>
       <label class="fld"><span id="lAmt">金额</span><input id="iAmt" inputmode="decimal" autocomplete="off" value="50"><em id="uAmt">USDT</em></label>
       <div class="quick" id="quick"></div>
@@ -1068,6 +1070,48 @@ dialog{border:0;border-radius:8px;background:var(--bg);color:var(--tx);padding:0
   root.EChart = { Chart, INDS, TZ };
 })(window);
 </script>
+<script>// 错价指标（Edge）：用更准的波动率重算公允概率，再和含手续费的盘口价比较
+// 只依赖页面已有数据：近 5 分钟的 1 秒 K 线、近 3 小时的 1 分钟 K 线
+(function (root) {
+  // 用 2026-09-02 至 2026-11-30 的 BTC 秒级行情拟合；k 为整体倍率，w 依次对应 5 分钟、15 分钟、3 小时波动率
+  const FIT = {
+    300: { k: 1.010, w: [0.477, 0.133, 0.109] },
+    900: { k: 0.937, w: [0.283, 0.230, 0.280] },
+  };
+  const FLOOR = 1.5e-5;
+
+  // 近 5 分钟：重叠的 10 秒对数收益，换算到每根号秒
+  function vol1s(closes, now) {
+    let s = 0, n = 0;
+    for (let t = now - 300; t < now; t++) if (closes.has(t) && closes.has(t - 10)) { s += Math.log(closes.get(t) / closes.get(t - 10)) ** 2 / 10; n++; }
+    return n >= 120 ? Math.max(FLOOR, Math.sqrt(s / n)) : null;
+  }
+  // m1：按时间升序的已收盘 1 分钟收盘价
+  function vol1m(m1, w) {
+    if (m1.length < w + 1) return null;
+    let s = 0; for (let i = m1.length - w; i < m1.length; i++) s += Math.log(m1[i] / m1[i - 1]) ** 2;
+    return Math.max(FLOOR, Math.sqrt(s / w / 60));
+  }
+
+  // simSigma：盘口当前使用的波动率（每根号秒的比例值）；probUp：引擎里的 Engine.probUp
+  function fair({ dur, price, base, now, end, twapN, twapSum, twapCount, simSigma, v5, v15, v180, probUp }) {
+    const f = FIT[dur]; if (!f || !(v5 && v15 && v180 && simSigma)) return null;
+    const m = f.k * (simSigma / v5) ** f.w[0] * (simSigma / v15) ** f.w[1] * (simSigma / v180) ** f.w[2];
+    return probUp({ price, base, now, end, twapN, twapSum, twapCount, sigma: price * simSigma / m });
+  }
+
+  // askUp / askDown：两边的卖一价，没有挂单传 null；edge 为每份预期净赚（USDT）
+  function signal(p, askUp, askDown, { fee = 0.008, min = 0.04 } = {}) {
+    if (p == null) return { side: null };
+    const eu = askUp == null ? -1 : p - askUp * (1 + fee), ed = askDown == null ? -1 : 1 - p - askDown * (1 + fee);
+    const cap = q => Math.floor((q - min) / (1 + fee) * 100 + 1e-9) / 100;
+    const edge = Math.max(eu, ed);
+    return { p, edge, side: edge >= min ? (eu >= ed ? 'up' : 'down') : null, maxUp: cap(p), maxDown: cap(1 - p) };
+  }
+  const Edge = { FIT, vol1s, vol1m, fair, signal };
+  if (typeof module !== 'undefined') module.exports = Edge; else root.Edge = Edge;
+})(this);
+</script>
 <script>(function () {
   const E = Engine, { IV } = Feed, $ = id => document.getElementById(id);
   const IVN = { '1m': '1分', '3m': '3分', '5m': '5分', '15m': '15分', '30m': '30分', '1h': '1时', '4h': '4时', '1d': '日' };
@@ -1081,7 +1125,7 @@ dialog{border:0;border-radius:8px;background:var(--bg);color:var(--tx);padding:0
   const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { if (!save.warned) { save.warned = 1; toast('浏览器不允许保存数据，关闭页面后记录会丢失', 'lose'); } } };
 
   /* ---------- 设置与状态 ---------- */
-  const DEF = { theme: 'light', gap: 0.3, iv: '1m', dur: 300, fee: 0.008, minOrder: 1.5, twap: { 300: 30, 900: 60, 3600: 60 }, init: 10000, magnet: false, fold: false, inds: { vol: { on: true }, ma1: { on: false, p: 20 }, ma2: { on: false, p: 60 }, ema1: { on: false, p: 9 }, ema2: { on: false, p: 21 }, boll: { on: false, p: 20 }, rsi: { on: false, p: 14 }, macd: { on: false }, vwap: { on: true }, cvd: { on: false } }, flow: { gex: true, full: false, mode: 'both', exp: '0dte', depth: false, vp: false, pd: false, sess: false, big: false, bigMin: 10 }, lg: false };
+  const DEF = { theme: 'light', gap: 0.3, iv: '1m', dur: 300, fee: 0.008, minOrder: 1.5, twap: { 300: 30, 900: 60, 3600: 60 }, init: 10000, magnet: false, fold: false, inds: { vol: { on: true }, ma1: { on: false, p: 20 }, ma2: { on: false, p: 60 }, ema1: { on: false, p: 9 }, ema2: { on: false, p: 21 }, boll: { on: false, p: 20 }, rsi: { on: false, p: 14 }, macd: { on: false }, vwap: { on: true }, cvd: { on: false } }, flow: { gex: true, full: false, edge: true, mode: 'both', exp: '0dte', depth: false, vp: false, pd: false, sess: false, big: false, bigMin: 10 }, lg: false };
   // 盘面档位：[技术指标, 订单流]
   const PRE = { pure: ['纯净', '只看 K 线', ['vol'], []], lite: ['简洁', 'GEX + VWAP', ['vol', 'vwap'], ['gex']], full: ['全部', '所有订单流', ['vol', 'vwap', 'cvd'], ['gex', 'full', 'depth', 'vp', 'pd', 'sess', 'big']] };
   const applyPre = k => { for (const i in C.inds) C.inds[i].on = PRE[k][2].includes(i); for (const f of ['gex', 'full', 'depth', 'vp', 'pd', 'sess', 'big']) C.flow[f] = PRE[k][3].includes(f); };
@@ -1117,11 +1161,36 @@ dialog{border:0;border-radius:8px;background:var(--bg);color:var(--tx);padding:0
     } else rd.book = { asks: [], bids: [] };
     return rd;
   }
+  // 错价指标：每秒算一次。只在回测过的范围内给信号（5/15 分钟，开始 10 秒后到结束 5 秒前）
+  function edgeOf(rd, now) {
+    const sec = Math.floor(now), W = S.edge;
+    if (W && W.sec === sec && W.key === rd.key && W.fee === C.fee) return W.r;
+    let r;
+    if (!feed.live) r = { msg: '演示行情不适用' };
+    else if (!Edge.FIT[rd.dur]) r = { msg: '1 小时样本不足，不提示' };
+    else {
+      const start = Math.floor(sec / 60) * 60, m = [];
+      for (let t = start - 181 * 60; t < start; t += 60) if (S.m1.has(t)) m.push(S.m1.get(t).c);
+      const p = rd.p == null || m.length < 181 ? null : Edge.fair({ dur: rd.dur, price: S.price, base: rd.base, now, end: rd.end, twapN: rd.twapN, twapSum: (rd.avg || 0) * rd.count, twapCount: rd.count, simSigma: S.sigRel, v5: Edge.vol1s(closes, sec), v15: Edge.vol1m(m, 15), v180: Edge.vol1m(m, 180), probUp: E.probUp });
+      const best = s => (E.sideBook(rd.book, s).asks[0] || {}).price ?? null;
+      if (p == null) r = { msg: '数据准备中' };
+      else { r = Edge.signal(p, best('up'), best('down'), { fee: C.fee }); if (now < rd.start + 10 || now > rd.end - 5) Object.assign(r, { side: null, wait: true }); }
+    }
+    S.edge = { sec, key: rd.key, fee: C.fee, r }; return r;
+  }
+  function edgeRow(rd, now) {
+    const e = $('edge'); e.hidden = !C.flow.edge || S.ui.act !== 'buy'; if (e.hidden) return;
+    const r = edgeOf(rd, now), held = acc.s.fills.some(f => f.key === rd.key && f.act === 'buy'), cap = v => v >= 0.01 ? '≤' + v.toFixed(2) : '不买';
+    const act = r.side && !held; e.className = 'edge' + (act ? ' ' + r.side : '');
+    const h = r.msg ? `<div><span>错价指标</span><span>${r.msg}</span></div>`
+      : `<div><span>公允概率 涨 ${(r.p * 100).toFixed(1)}%</span><b>${act ? `买${SIDE[r.side]} 每份预期 +${(r.edge * 100).toFixed(1)}¢` : held ? '本轮已买过' : r.wait ? '等待下一轮' : '无信号'}</b></div><div><span>最高可买价</span><span>涨 ${cap(r.maxUp)}　跌 ${cap(r.maxDown)}</span></div>`;
+    if (e._h !== h) e.innerHTML = e._h = h;
+  }
   function calcSigma() {
     const a = [...S.m1.values()].sort((x, y) => x.t - y.t).slice(-61);
     if (a.length < 10) return;
     let s = 0; for (let i = 1; i < a.length; i++) s += Math.log(a[i].c / a[i - 1].c) ** 2;
-    S.sigma = Math.max(1.5e-5, Math.sqrt(s / (a.length - 1) / 60)) * a[a.length - 1].c;
+    S.sigRel = Math.max(1.5e-5, Math.sqrt(s / (a.length - 1) / 60)); S.sigma = S.sigRel * a[a.length - 1].c;
   }
   const canTrade = () => S.price != null && S.online && Date.now() - S.lastTick < 8000;
 
@@ -1350,6 +1419,7 @@ dialog{border:0;border-radius:8px;background:var(--bg);color:var(--tx);padding:0
     const pick = s => { const b = E.sideBook(rd.book, s), l = (u.act === 'buy' ? b.asks : b.bids)[0]; return l ? l.price.toFixed(2) : '—'; };
     $('sUp').lastChild.textContent !== pick('up') && ($('sUp').lastChild.textContent = pick('up')); $('sDown').lastChild.textContent !== pick('down') && ($('sDown').lastChild.textContent = pick('down'));
 
+    edgeRow(rd, now);
     const o = order(), buy = u.act === 'buy', lim = u.type === 'limit';
     let sh, no;
     if (lim) { sh = buy ? (o.price > 0 ? E.r2down(o.amount / o.price) : 0) : o.shares; no = sh * (o.price || 0); }
@@ -1451,7 +1521,7 @@ dialog{border:0;border-radius:8px;background:var(--bg);color:var(--tx);padding:0
   function dlgInd() {
     const F = C.flow, ck = (k, n, x = '') => `<div class="st"><label><input type="checkbox" data-f="${k}" ${F[k] ? 'checked' : ''}> ${n}</label>${x}</div>`;
     const sel = (k, o) => `<select data-s="${k}" aria-label="${k}">${Object.entries(o).map(([v, n]) => `<option value="${v}" ${F[k] === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
-    const d = dialog('指标', `<div class="pre">${Object.entries(PRE).map(([k, v]) => `<button data-pre="${k}" class="${curPre() === k ? 'on' : ''}">${v[0]}<small>${v[1]}</small></button>`).join('')}</div>` + '<h4>订单流与期权</h4>' + ck('gex', 'GEX 价位', `<span>${sel('mode', MODE)} ${sel('exp', EXP)}</span>`) + ck('full', 'GEX 细节（次要价位、强度条、历史点）') + ck('depth', '盘口深度') + ck('vp', '当日成交量分布 (POC / VAH / VAL)') + ck('pd', '前日高低点 PDH / PDL') + ck('sess', '亚欧美时段高低') + ck('big', '大单气泡（≥ BTC）', `<input type="number" min="1" max="1000" id="bigMin" value="${F.bigMin}" aria-label="大单阈值">`) + '<p class="p">GEX 用 Deribit 期权数据计算，每分钟更新。大单和 GEX 强度点从打开页面时开始累积。</p><h4>技术指标</h4>' + Object.entries(EChart.INDS).map(([k, I]) => `<div class="st"><label><input type="checkbox" data-i="${k}" ${C.inds[k].on ? 'checked' : ''}> ${I.name}${k === 'macd' ? ' (12, 26, 9)' : ''}</label>${I.p ? `<input type="number" min="1" max="500" data-p="${k}" value="${C.inds[k].p}" aria-label="${I.name} 周期">` : ''}</div>`).join(''));
+    const d = dialog('指标', `<div class="pre">${Object.entries(PRE).map(([k, v]) => `<button data-pre="${k}" class="${curPre() === k ? 'on' : ''}">${v[0]}<small>${v[1]}</small></button>`).join('')}</div>` + '<h4>下单面板</h4>' + ck('edge', '错价指标（公允概率与最高可买价）') + '<h4>订单流与期权</h4>' + ck('gex', 'GEX 价位', `<span>${sel('mode', MODE)} ${sel('exp', EXP)}</span>`) + ck('full', 'GEX 细节（次要价位、强度条、历史点）') + ck('depth', '盘口深度') + ck('vp', '当日成交量分布 (POC / VAH / VAL)') + ck('pd', '前日高低点 PDH / PDL') + ck('sess', '亚欧美时段高低') + ck('big', '大单气泡（≥ BTC）', `<input type="number" min="1" max="1000" id="bigMin" value="${F.bigMin}" aria-label="大单阈值">`) + '<p class="p">GEX 用 Deribit 期权数据计算，每分钟更新。大单和 GEX 强度点从打开页面时开始累积。</p><h4>技术指标</h4>' + Object.entries(EChart.INDS).map(([k, I]) => `<div class="st"><label><input type="checkbox" data-i="${k}" ${C.inds[k].on ? 'checked' : ''}> ${I.name}${k === 'macd' ? ' (12, 26, 9)' : ''}</label>${I.p ? `<input type="number" min="1" max="500" data-p="${k}" value="${C.inds[k].p}" aria-label="${I.name} 周期">` : ''}</div>`).join(''));
     d.querySelectorAll('[data-pre]').forEach(b => b.onclick = () => { applyPre(b.dataset.pre); saveSet(); chart.setInds(C.inds); flowBars(); flowSlow(true); legend(); chart.redraw(); dlgInd(); });
     const mark = () => d.querySelectorAll('[data-pre]').forEach(b => b.classList.toggle('on', curPre() === b.dataset.pre));
     d.onchange = e => {

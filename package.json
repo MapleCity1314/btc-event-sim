@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "build": "node build.mjs",
-    "test": "node tests/test.js && node tests/flow.test.js"
+    "test": "node tests/test.js && node tests/flow.test.js && node tests/edge.test.js"
   },
   "dependencies": {
     "lightweight-charts": "^5.4.0"
